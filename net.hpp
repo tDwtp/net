@@ -6,56 +6,220 @@
 #include <cstdint>
 
 // C++
+#include <stdexcept>
+#include <system_error>
 #include <string>
 #include <vector>
-#include <functional>
 
 
+// Platform
+#include <unistd.h>
 
 namespace net {
+
 	enum class socket_t : int { invalid = -1 };
-	bool is_socket(socket_t fd); // check if file descriptor is a socket
-	bool is_socket(int fd); // check if file descriptor is a socket
-	socket_t tcp(std::string address, uint16_t port);
-	socket_t udp(std::string address, uint16_t port);
+
+	// check if file descriptor is a socket
+	bool is_socket(int fd) noexcept;
+	inline bool is_socket(socket_t fd) noexcept { return is_socket((int)fd); }
+
+	// close only if it is a socket
+	inline int close(socket_t fd) {
+		if (is_socket(fd)) {
+			errno = ENOTSOCK;
+			return -1;
+		}
+		return ::close((int)fd); 
+	}
+
+	inline socket_t as_socket(int fd) noexcept { return is_socket(fd) ? (socket_t)fd : socket_t::invalid; }
+	inline socket_t as_socket(socket_t sock) noexcept { return is_socket(sock) ? sock : socket_t::invalid; }
+
+	inline socket_t to_socket(int fd) {
+		if (!is_socket(fd))
+			throw std::system_error(ENOTSOCK, std::system_category(), std::to_string(fd));
+		return (socket_t)fd;
+	}
+	inline socket_t to_socket(socket_t sock) {
+		if (!is_socket(sock))
+			throw std::system_error(ENOTSOCK, std::system_category(), std::to_string((int)sock));
+		return sock;
+	}
+
+
+	class stream;
+	class listener;
+	class datagram;
+
+	stream connect(std::string address, uint16_t port = 0);
+	listener listen(std::string address = "", uint16_t port = 0);
+	datagram bind(std::string address = "", uint16_t port = 0); // use empty address to auto bind when sending
+
+	bool is_listening(socket_t sock);
+	bool is_datagram(socket_t sock);
+	bool is_stream(socket_t sock);
+	bool is_connected(socket_t sock);
+
+	class listener {
+	private: socket_t fd;
+		inline listener(socket_t sock) : fd(is_listening(sock) ? sock : socket_t::invalid) {
+			if (!is_listening(sock))
+				throw std::system_error(EINVAL, std::generic_category(), std::to_string((int)sock));
+		};
+		friend listener listen(std::string, uint16_t);
+	public:
+		// throws if not a valid socket (listening SOCK_STREAM)
+		listener(std::string address = "", uint16_t port = 0);
+		inline listener(listener&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
+
+		inline listener& operator=(listener&& other) {
+			fd = other.fd;
+			other.fd = socket_t::invalid;
+			return *this;
+		}
+
+		inline ~listener() {
+			if (fd != socket_t::invalid)
+				::close((int)fd);
+			fd = socket_t::invalid;
+		}
+
+		stream accept();
+
+		explicit operator bool() noexcept { return fd != socket_t::invalid; }
+		explicit operator int()  noexcept { return (int)fd; }
+		explicit operator socket_t() noexcept { return fd; }
+	};
+
+	class stream {
+	private: socket_t fd;
+		friend stream connect(std::string, uint16_t);
+		stream(socket_t sock);
+	public:
+		// only way to obtain an invalid SOCK_STREAM socket
+		stream() :fd(socket_t::invalid) {};
+
+		// throws if not a valid socket (not listening SOCK_STREAM)
+		stream(int fd);
+		stream(std::string address, uint16_t port = 0);
+		inline stream(stream&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
+
+		inline stream& operator=(stream&& other) {
+			fd = other.fd;
+			other.fd = socket_t::invalid;
+			return *this;
+		}
+
+		inline ~stream() {
+			shutdown(); 
+			if (fd != socket_t::invalid)
+				::close((int)fd);
+			fd = socket_t::invalid;
+		}
+
+		void shutdown();
+		void shutdown_read();
+		void shutdown_write();
+
+		explicit operator bool() noexcept { return fd != socket_t::invalid; }
+		explicit operator int()  noexcept { return (int)fd; }
+		explicit operator socket_t() noexcept { return fd; }
+	};
+
+	class datagram {
+	private: socket_t fd;
+	public:
+		// throws if not a valid socket (SOCK_DGRAM)
+		datagram(int fd);
+		datagram(socket_t fd);
+		datagram(std::string address = "", uint16_t port = 0);
+		inline datagram(datagram&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
+
+		inline datagram& operator=(datagram&& other) {
+			fd = other.fd;
+			other.fd = socket_t::invalid;
+			return *this;
+		}
+		inline ~datagram() {
+			if (fd != socket_t::invalid)
+				::close((int)fd);
+			fd = socket_t::invalid;
+		}
+
+		// for multicast
+		void subscribe(std::string address, uint16_t port = 0);
+		void unsubscribe(std::string address, uint16_t port = 0);
+
+		explicit operator bool() noexcept { return fd != socket_t::invalid; }
+		explicit operator int()  noexcept { return (int)fd; }
+		explicit operator socket_t() noexcept { return fd; }
+	};
+
+	std::string sockname(net::socket_t socket);
+	std::string peername(net::socket_t socket);
 
 	using buffer = std::vector<uint8_t>;
 
-	template<typename Type>
-	buffer& operator<<(buffer& data, Type value);
 
 	class span {
 	public:
-		buffer::const_iterator at;
-		buffer::const_iterator end;
+		using iterator = buffer::const_iterator;
+	private:
+		iterator begin;
+		iterator end;
+	public:
+		iterator at;
 
-		inline span(span& b, size_t offset = 0) : at(b.at + offset), end(b.end) { }
-		// inline span(span&& b, size_t offset = 0) : at(b.at + offset), end(b.end) { }
-		inline span(buffer& buf) : at(buf.cbegin()), end(buf.cend()) { }
-		// inline span(buffer&& buf) : at(buf.cbegin()), end(buf.cend()) { }
+		inline span(const span& b, size_t offset = 0) : begin(b.begin), end(b.end), at(b.at + offset) { }
+		// inline span(span&& b, size_t offset = 0) : begin(buf.cbegin()), end(b.end), at(b.at + offset) { }
+		inline span(const buffer& buf) : begin(buf.cbegin()), end(buf.cend()), at(buf.cbegin()) { }
+		// inline span(buffer&& buf) : begin(buf.cbegin()), end(buf.cend()), at(buf.cbegin()) { }
 
-		inline buffer::const_iterator cbegin() { return at; };
-		inline buffer::const_iterator cend() { return end; };
+		inline iterator cbegin() const { return begin; };
+		inline iterator cend() const { return end; };
 
 		inline operator bool() const { return at < end; }
 		inline bool operator!() const { return at >= end; }
 
-		inline span& operator=(buffer& buf) {
-			at = buf.cbegin();
+		inline span& operator=(const buffer& buf) {
+			begin = buf.cbegin();
 			end = buf.cend();
+			at = buf.cbegin();
 			return *this;
 		}
-		inline span& operator=(span& buf) {
-			at = buf.cbegin();
-			end = buf.cend();
+		inline span& operator=(const span& buf) {
+			begin = buf.begin;
+			end = buf.end;
+			at = buf.at;
 			return *this;
 		}
+		/*
+		inline span& operator=(span buf) {
+			begin = buf.begin;
+			end = buf.end;
+			at = buf.at;
+			return *this;
+		}
+		//*/
+	};
+
+	class gai_category : public std::error_category {
+	public:
+		~gai_category() override { }
+
+		const char* name() const noexcept override;
+		std::string message(int code) const noexcept override;
+
+		std::error_condition default_error_condition(int code) const noexcept override;
+		bool equivalent(int code, const std::error_condition& condition) const noexcept override;
+		bool equivalent(const std::error_code& code, int condition) const noexcept override;
 	};
 
 
 
 	// huge block of extract and expand:
 
+	// extract
 	template<typename Type>
 	struct extract
 	{
@@ -75,6 +239,8 @@ namespace net {
 	struct extract_integer {
 		integer_t operator()(span& data) {
 			integer_t value = 0;
+			if (sizeof(integer_t) > (size_t)(data.cend() - data.at))
+				throw std::out_of_range("not enough bytes");
 
 			if constexpr (sizeof(integer_t) >= 8) value |= (uint64_t) ((*data.at++ & 0xFFuLL) << 56ll);
 			if constexpr (sizeof(integer_t) >= 7) value |= (uint64_t) ((*data.at++ & 0xFFuLL) << 48ll);
@@ -133,10 +299,10 @@ namespace net {
 	struct expand_decimal {
 		buffer& operator()(buffer& data, decimal_t value) {
 			union {
-				integer_t _;
-				decimal_t ue;
-			} val = { expand_integer<integer_t>{}(data) };
-			return val.ue;
+				decimal_t _;
+				integer_t ue;
+			} val = { value };
+			return expand_integer<integer_t>{}(data, val.ue);
 		}
 	};
 
@@ -153,18 +319,33 @@ namespace net {
 
 	template<> struct expand<buffer>
 	{
-		buffer& operator()(buffer& data, buffer value) {
+		buffer& operator()(buffer& data, buffer& value) {
 			data.insert(data.end(), value.cbegin(), value.cend());
+			return data;
+		}
+	};
+
+	template<> struct expand<std::string>
+	{
+		buffer& operator()(buffer& data, std::string& value) {
+			auto end = value.find('\0');
+			if (end == std::string::npos)
+				end = value.cend() - value.cbegin();
+			data.insert(data.end(), value.cbegin(), value.cbegin() + end);
+			data.insert(data.end(), '\0');
 			return data;
 		}
 	};
 
 }
 
+const net::socket_t operator<<(const net::socket_t socket, const net::buffer& data);
+
 template<typename Type>
-net::buffer& operator<<(net::buffer& data, Type value){
+net::buffer& operator<<(net::buffer& data, Type value) {
 	return net::expand<Type>{}(data, value);
 }
+
 template<typename Type>
 net::span operator>>(net::span data, Type& value) {
 	value = net::extract<Type>{}(data);
@@ -172,5 +353,6 @@ net::span operator>>(net::span data, Type& value) {
 }
 
 net::span operator>>(net::span data, net::buffer value);
+
 
 #endif /* net_hpp */

@@ -10,13 +10,13 @@ holds either `net::socket_t::invalid` or a file descriptor (hopefully pointing t
 ## `net::is_socket(int fd)` `net::is_socket(net::socket_t fd)`
 check if `fd` is a socket.
 
-## `net::socket_t tcp(std::string address, uint16_t port)`
-open a tcp connection to resolved `address` on `port`.
+## `net::socket_t tcp(std::string address, uint16_t port = 0)`
+open a tcp connection to resolved `address` (optional default port `port`).
 
-## `net::socket_t udp(std::string address, uint16_t port)`
-open a udp connection to resolved `address` on `port`.
+## `net::socket_t udp(std::string address, uint16_t port = 0)`
+open a udp connection to resolved `address` (optional default port `port`).
 
-## net::buffer
+## `net::buffer`
 byte buffer to read and write data from/to a `net::socket_t`
 
 ## `net::span`
