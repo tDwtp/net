@@ -17,149 +17,7 @@
 
 namespace net {
 
-	enum class socket_t : int { invalid = -1 };
-
-	// check if file descriptor is a socket
-	bool is_socket(int fd) noexcept;
-	inline bool is_socket(socket_t fd) noexcept { return is_socket((int)fd); }
-
-	// close only if it is a socket
-	inline int close(socket_t fd) {
-		if (is_socket(fd)) {
-			errno = ENOTSOCK;
-			return -1;
-		}
-		return ::close((int)fd); 
-	}
-
-	inline socket_t as_socket(int fd) noexcept { return is_socket(fd) ? (socket_t)fd : socket_t::invalid; }
-	inline socket_t as_socket(socket_t sock) noexcept { return is_socket(sock) ? sock : socket_t::invalid; }
-
-	inline socket_t to_socket(int fd) {
-		if (!is_socket(fd))
-			throw std::system_error(ENOTSOCK, std::system_category(), std::to_string(fd));
-		return (socket_t)fd;
-	}
-	inline socket_t to_socket(socket_t sock) {
-		if (!is_socket(sock))
-			throw std::system_error(ENOTSOCK, std::system_category(), std::to_string((int)sock));
-		return sock;
-	}
-
-
-	class stream;
-	class listener;
-	class datagram;
-
-	stream connect(std::string address, uint16_t port = 0);
-	listener listen(std::string address = "", uint16_t port = 0);
-	datagram bind(std::string address = "", uint16_t port = 0); // use empty address to auto bind when sending
-
-	bool is_listening(socket_t sock);
-	bool is_datagram(socket_t sock);
-	bool is_stream(socket_t sock);
-	bool is_connected(socket_t sock);
-
-	class listener {
-	private: socket_t fd;
-		inline listener(socket_t sock) : fd(is_listening(sock) ? sock : socket_t::invalid) {
-			if (!is_listening(sock))
-				throw std::system_error(EINVAL, std::generic_category(), std::to_string((int)sock));
-		};
-		friend listener listen(std::string, uint16_t);
-	public:
-		// throws if not a valid socket (listening SOCK_STREAM)
-		listener(std::string address = "", uint16_t port = 0);
-		inline listener(listener&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
-
-		inline listener& operator=(listener&& other) {
-			fd = other.fd;
-			other.fd = socket_t::invalid;
-			return *this;
-		}
-
-		inline ~listener() {
-			if (fd != socket_t::invalid)
-				::close((int)fd);
-			fd = socket_t::invalid;
-		}
-
-		stream accept();
-
-		explicit operator bool() noexcept { return fd != socket_t::invalid; }
-		explicit operator int()  noexcept { return (int)fd; }
-		explicit operator socket_t() noexcept { return fd; }
-	};
-
-	class stream {
-	private: socket_t fd;
-		friend stream connect(std::string, uint16_t);
-		stream(socket_t sock);
-	public:
-		// only way to obtain an invalid SOCK_STREAM socket
-		stream() :fd(socket_t::invalid) {};
-
-		// throws if not a valid socket (not listening SOCK_STREAM)
-		stream(int fd);
-		stream(std::string address, uint16_t port = 0);
-		inline stream(stream&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
-
-		inline stream& operator=(stream&& other) {
-			fd = other.fd;
-			other.fd = socket_t::invalid;
-			return *this;
-		}
-
-		inline ~stream() {
-			shutdown(); 
-			if (fd != socket_t::invalid)
-				::close((int)fd);
-			fd = socket_t::invalid;
-		}
-
-		void shutdown();
-		void shutdown_read();
-		void shutdown_write();
-
-		explicit operator bool() noexcept { return fd != socket_t::invalid; }
-		explicit operator int()  noexcept { return (int)fd; }
-		explicit operator socket_t() noexcept { return fd; }
-	};
-
-	class datagram {
-	private: socket_t fd;
-	public:
-		// throws if not a valid socket (SOCK_DGRAM)
-		datagram(int fd);
-		datagram(socket_t fd);
-		datagram(std::string address = "", uint16_t port = 0);
-		inline datagram(datagram&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
-
-		inline datagram& operator=(datagram&& other) {
-			fd = other.fd;
-			other.fd = socket_t::invalid;
-			return *this;
-		}
-		inline ~datagram() {
-			if (fd != socket_t::invalid)
-				::close((int)fd);
-			fd = socket_t::invalid;
-		}
-
-		// for multicast
-		void subscribe(std::string address, uint16_t port = 0);
-		void unsubscribe(std::string address, uint16_t port = 0);
-
-		explicit operator bool() noexcept { return fd != socket_t::invalid; }
-		explicit operator int()  noexcept { return (int)fd; }
-		explicit operator socket_t() noexcept { return fd; }
-	};
-
-	std::string sockname(net::socket_t socket);
-	std::string peername(net::socket_t socket);
-
 	using buffer = std::vector<uint8_t>;
-
 
 	class span {
 	public:
@@ -202,6 +60,161 @@ namespace net {
 		}
 		//*/
 	};
+
+	enum class socket_t : int { invalid = -1 };
+
+	// check if file descriptor is a socket
+	bool is_socket(int fd) noexcept;
+	inline bool is_socket(socket_t fd) noexcept { return is_socket((int)fd); }
+
+	// close only if it is a socket
+	inline int close(socket_t fd) {
+		if (is_socket(fd)) {
+			errno = ENOTSOCK;
+			return -1;
+		}
+		return ::close((int)fd); 
+	}
+
+	inline socket_t as_socket(int fd) noexcept { return is_socket(fd) ? (socket_t)fd : socket_t::invalid; }
+	inline socket_t as_socket(socket_t sock) noexcept { return is_socket(sock) ? sock : socket_t::invalid; }
+
+	inline socket_t to_socket(int fd) {
+		if (!is_socket(fd))
+			throw std::system_error(ENOTSOCK, std::system_category(), std::to_string(fd));
+		return (socket_t)fd;
+	}
+	inline socket_t to_socket(socket_t sock) {
+		if (!is_socket(sock))
+			throw std::system_error(ENOTSOCK, std::system_category(), std::to_string((int)sock));
+		return sock;
+	}
+
+
+	class stream;
+	class connection;
+	class listener;
+	class datagram;
+
+	connection connect(std::string address, uint16_t port = 0);
+	listener listen(std::string address = "", uint16_t port = 0);
+	datagram bind(std::string address = "", uint16_t port = 0); // use empty address to auto bind when sending
+
+	bool is_listening(socket_t sock);
+	bool is_datagram(socket_t sock);
+	bool is_stream(socket_t sock);
+	bool is_connected(socket_t sock);
+
+	class listener {
+	private: socket_t fd;
+		inline listener(socket_t sock) : fd(is_listening(sock) ? sock : socket_t::invalid) {
+			if (!is_listening(sock))
+				throw std::system_error(EINVAL, std::generic_category(), std::to_string((int)sock));
+		};
+		friend listener listen(std::string, uint16_t);
+	public:
+		// throws if not a valid socket (listening SOCK_STREAM)
+		listener(std::string address = "", uint16_t port = 0);
+		inline listener(listener&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
+
+		inline listener& operator=(listener&& other) {
+			fd = other.fd;
+			other.fd = socket_t::invalid;
+			return *this;
+		}
+
+		inline ~listener() {
+			if (fd != socket_t::invalid)
+				::close((int)fd);
+			fd = socket_t::invalid;
+		}
+
+		explicit operator bool() noexcept { return fd != socket_t::invalid; }
+		explicit operator int()  noexcept { return (int)fd; }
+		explicit operator socket_t() noexcept { return fd; }
+	};
+
+	class connection {
+	private: socket_t fd;
+		friend connection connect(std::string, uint16_t);
+		stream(socket_t sock);
+	public:
+		// only way to obtain an invalid SOCK_STREAM socket
+		inline stream() : fd(socket_t::invalid) {};
+		inline stream(listener& server) : fd(socket_t::invalid) {
+			fd = ::accept();
+		};
+
+		// throws if not a valid socket (not listening SOCK_STREAM)
+		// stream(int fd);
+		stream(std::string address, uint16_t port = 0);
+		inline stream(stream&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
+
+		inline stream& operator=(stream&& other) {
+			fd = other.fd;
+			other.fd = socket_t::invalid;
+			return *this;
+		}
+
+		inline ~stream() {
+			if (fd != socket_t::invalid) {
+				shutdown(); 
+				::close((int)fd);
+			}
+			fd = socket_t::invalid;
+		}
+
+		void shutdown_read();
+		void shutdown_write();
+		inline void shutdown() { shutdown_read(); shutdown_write(); }
+
+		explicit operator bool() noexcept { return fd != socket_t::invalid; }
+		explicit operator int()  noexcept { return (int)fd; }
+		explicit operator socket_t() noexcept { return fd; }
+
+		inline stream& operator=(listener& server) {
+			
+			int client = ::accept((int)server, nullptr, 0);
+		}
+	};
+
+	class stream_copy : private stream {
+		
+		inline ~stream() { fd = socket_t::invalid; }
+	};
+
+	class datagram {
+	private: socket_t fd;
+	public:
+		// throws if not a valid socket (SOCK_DGRAM)
+		datagram(int fd);
+		datagram(socket_t fd);
+		datagram(std::string address = "", uint16_t port = 0);
+		inline datagram(datagram&& other) : fd(other.fd) { other.fd = socket_t::invalid; }
+
+		inline datagram& operator=(datagram&& other) {
+			fd = other.fd;
+			other.fd = socket_t::invalid;
+			return *this;
+		}
+		inline ~datagram() {
+			if (fd != socket_t::invalid)
+				::close((int)fd);
+			fd = socket_t::invalid;
+		}
+
+		// for multicast
+		void subscribe(std::string address, uint16_t port = 0);
+		void unsubscribe(std::string address, uint16_t port = 0);
+
+		explicit operator bool() noexcept { return fd != socket_t::invalid; }
+		explicit operator int()  noexcept { return (int)fd; }
+		explicit operator socket_t() noexcept { return fd; }
+	};
+
+	std::string sockname(net::socket_t socket);
+	std::string peername(net::socket_t socket);
+
 
 	class gai_category : public std::error_category {
 	public:
@@ -339,7 +352,7 @@ namespace net {
 
 }
 
-const net::socket_t operator<<(const net::socket_t socket, const net::buffer& data);
+// const net::socket_t operator<<(const net::socket_t socket, const net::buffer& data);
 
 template<typename Type>
 net::buffer& operator<<(net::buffer& data, Type value) {
